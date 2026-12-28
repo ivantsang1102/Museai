@@ -107,12 +107,16 @@ function popSound(){
 // ---- bubbles ----
 function spawnBubble(){
   const r=45+Math.random()*55;
-  bubbles.push({
-    x:r+Math.random()*(W-2*r), y:H+r,
-    r, vy:-(0.7+Math.random()*0.9), vx:(Math.random()-0.5)*0.6,
+  // spawn from all four sides, drifting inward in every direction
+  const side=Math.floor(Math.random()*4), sp=0.7+Math.random()*0.9;
+  let x,y,vx,vy;
+  if(side===0){x=r+Math.random()*(W-2*r);y=H+r;vx=(Math.random()-0.5)*1.2;vy=-sp}        // bottom -> up
+  else if(side===1){x=r+Math.random()*(W-2*r);y=-r;vx=(Math.random()-0.5)*1.2;vy=sp}      // top -> down
+  else if(side===2){x=-r;y=r+Math.random()*(H-2*r);vx=sp;vy=(Math.random()-0.5)*1.2}      // left -> right
+  else{x=W+r;y=r+Math.random()*(H-2*r);vx=-sp;vy=(Math.random()-0.5)*1.2}                 // right -> left
+  bubbles.push({x,y,r,vx,vy,
     color:COLORS[Math.floor(Math.random()*COLORS.length)],
-    wobble:Math.random()*Math.PI*2, alive:true
-  });
+    wobble:Math.random()*Math.PI*2, alive:true});
 }
 function popBubble(b){
   b.alive=false; score++; scoreEl.textContent='⭐ '+score; popSound();
@@ -231,7 +235,7 @@ function loop(ts){
     g.addColorStop(0,'#2b4a7f'); g.addColorStop(1,'#7fb2e5');
     ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
   }
-  if(ts-lastSpawn>1100 && bubbles.filter(b=>b.alive).length<7){ spawnBubble(); lastSpawn=ts; }
+  if(ts-lastSpawn>900 && bubbles.filter(b=>b.alive).length<9){ spawnBubble(); lastSpawn=ts; }
 
   detectMotion();
   drawFilters();
@@ -241,7 +245,7 @@ function loop(ts){
     b.wobble+=0.03;
     b.x+=b.vx+Math.sin(b.wobble)*0.8;
     b.y+=b.vy;
-    if(b.y<-b.r-10){ b.alive=false; continue; }
+    if(b.y<-b.r-10||b.y>H+b.r+10||b.x<-b.r-10||b.x>W+b.r+10){ b.alive=false; continue; }
     // pop check: motion points inside bubble (need a few, to avoid noise)
     let hits=0;
     for(const p of motionPoints){
