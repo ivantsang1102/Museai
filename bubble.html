@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Sofie 篤泡泡</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#1a2a4a; font-family:"PingFang TC","Microsoft JhengHei",sans-serif; }
+  #stage { position:relative; width:100%; height:100%; }
+  video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+  canvas { position:absolute; inset:0; width:100%; height:100%; }
+  #overlay {
+    position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    background:linear-gradient(160deg,#2b4a7f,#7fb2e5); color:#fff; text-align:center; padding:24px; z-index:10;
+  }
+  #overlay h1 { font-size:clamp(36px,7vw,72px); margin-bottom:12px; text-shadow:0 3px 12px rgba(0,0,0,.3); }
+  #overlay p { font-size:clamp(16px,2.6vw,24px); line-height:1.6; margin-bottom:28px; opacity:.95; }
+  .bigbtn {
+    font-size:clamp(22px,3.5vw,34px); padding:18px 52px; border:none; border-radius:999px; cursor:pointer;
+    background:#ffd93d; color:#7a4d00; font-weight:700; box-shadow:0 6px 0 #e0a800,0 12px 24px rgba(0,0,0,.25);
+    transition:transform .1s; font-family:inherit;
+  }
+  .bigbtn:active { transform:translateY(4px); box-shadow:0 2px 0 #e0a800; }
+  .smallbtn {
+    margin-top:16px; font-size:16px; padding:10px 26px; border:2px solid rgba(255,255,255,.7); border-radius:999px;
+    background:transparent; color:#fff; cursor:pointer; font-family:inherit;
+  }
+  #hud {
+    position:absolute; top:18px; left:0; right:0; display:none; justify-content:space-between; padding:0 24px; z-index:5;
+    pointer-events:none;
+  }
+  #score { font-size:clamp(28px,4.5vw,48px); font-weight:800; color:#fff; text-shadow:0 2px 10px rgba(0,0,0,.45); }
+  #fsbtn, #filterbtn {
+    pointer-events:auto; font-size:18px; padding:10px 22px; border:none; border-radius:999px; cursor:pointer;
+    background:rgba(255,255,255,.85); color:#2b4a7f; font-weight:700; font-family:inherit;
+  }
+  #hint {
+    position:absolute; bottom:22px; left:0; right:0; text-align:center; z-index:5; pointer-events:none;
+    font-size:clamp(18px,3vw,30px); font-weight:700; color:#fff; text-shadow:0 2px 10px rgba(0,0,0,.5);
+    transition:opacity 1s;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="cam" autoplay playsinline muted></video>
+  <canvas id="game"></canvas>
+  <div id="hud">
+    <div id="score">⭐ 0</div>
+    <div>
+      <button id="filterbtn">🐰 換造型</button>
+      <button id="fsbtn">⛶ 全螢幕</button>
+    </div>
+  </div>
+  <div id="hint">揮揮手，篤爆啲泡泡啦！🫧</div>
+  <div id="overlay">
+    <h1>🫧 Sofie 篤泡泡 🫧</h1>
+    <p>抱住 Sofie 坐喺鏡頭前面，揮手掂啲泡泡，<br>泡泡就會「卜」一聲爆開變星星！<br><small>鏡頭畫面只喺你部機入面處理，唔會上載。</small></p>
+    <button class="bigbtn" id="startCam">📷 開鏡頭玩</button>
+    <button class="smallbtn" id="startTouch">冇鏡頭？用手指／滑鼠篤</button>
+  </div>
+</div>
+
+<script>
+const video = document.getElementById('cam');
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const hud = document.getElementById('hud');
+const scoreEl = document.getElementById('score');
+const hint = document.getElementById('hint');
+
+let W=0,H=0;
+function resize(){ W=canvas.width=innerWidth; H=canvas.height=innerHeight; }
+addEventListener('resize',resize); resize();
+
+let score=0, playing=false, useCamera=false;
+const bubbles=[], particles=[], stars=[];
+const COLORS=['#ff8fab','#ffd93d','#6bcbef','#95d5b2','#c77dff','#ffb703','#4cc9f0'];
+
+// ---- sound (WebAudio, no files needed) ----
+let audioCtx=null;
+function ensureAudio(){ if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended') audioCtx.resume(); }
+function popSound(){
+  if(!audioCtx) return;
+  const t=audioCtx.currentTime;
+  const osc=audioCtx.createOscillator(), gain=audioCtx.createGain();
+  const base=520+Math.random()*420;
+  osc.type='sine';
+  osc.frequency.setValueAtTime(base,t);
+  osc.frequency.exponentialRampToValueAtTime(base*2.2,t+0.09);
+  gain.gain.setValueAtTime(0.35,t);
+  gain.gain.exponentialRampToValueAtTime(0.001,t+0.16);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(t); osc.stop(t+0.18);
+  // sparkle note
+  const notes=[523.25,587.33,659.25,783.99,880,1046.5];
+  const o2=audioCtx.createOscillator(), g2=audioCtx.createGain();
+  o2.type='triangle'; o2.frequency.value=notes[Math.floor(Math.random()*notes.length)];
+  g2.gain.setValueAtTime(0.12,t+0.03);
+  g2.gain.exponentialRampToValueAtTime(0.001,t+0.45);
+  o2.connect(g2).connect(audioCtx.destination);
+  o2.start(t+0.03); o2.stop(t+0.5);
+}
+
+// ---- bubbles ----
+function spawnBubble(){
+  const r=45+Math.random()*55;
+  bubbles.push({
+    x:r+Math.random()*(W-2*r), y:H+r,
+    r, vy:-(0.7+Math.random()*0.9), vx:(Math.random()-0.5)*0.6,
+    color:COLORS[Math.floor(Math.random()*COLORS.length)],
+    wobble:Math.random()*Math.PI*2, alive:true
+  });
+}
+function popBubble(b){
+  b.alive=false; score++; scoreEl.textContent='⭐ '+score; popSound();
+  for(let i=0;i<16;i++){
+    const a=Math.random()*Math.PI*2, sp=2+Math.random()*5;
+    particles.push({x:b.x,y:b.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-1.5,r:4+Math.random()*7,color:b.color,life:1});
+  }
+  stars.push({x:b.x,y:b.y,vy:-2.2,life:1,size:b.r*0.9});
+  if(score===5) hint.textContent='好叻呀 Sofie！👏';
+  if(score===15) hint.textContent='篤到好多星星啦！🌟';
+  if(score>=25) hint.style.opacity='0';
+}
+
+// ---- motion detection (frame differencing on a tiny canvas) ----
+const MW=96, MH=54;
+const mCanvas=document.createElement('canvas'); mCanvas.width=MW; mCanvas.height=MH;
+const mCtx=mCanvas.getContext('2d',{willReadFrequently:true});
+let prevFrame=null;
+const motionPoints=[]; // {x,y} in screen coords
+
+function detectMotion(){
+  motionPoints.length=0;
+  if(!useCamera || video.readyState<2) return;
+  mCtx.save();
+  mCtx.translate(MW,0); mCtx.scale(-1,1); // mirror to match display
+  mCtx.drawImage(video,0,0,MW,MH);
+  mCtx.restore();
+  const frame=mCtx.getImageData(0,0,MW,MH).data;
+  if(prevFrame){
+    for(let y=0;y<MH;y++){
+      for(let x=0;x<MW;x++){
+        const i=(y*MW+x)*4;
+        const diff=Math.abs(frame[i]-prevFrame[i])+Math.abs(frame[i+1]-prevFrame[i+1])+Math.abs(frame[i+2]-prevFrame[i+2]);
+        if(diff>90) motionPoints.push({x:(x+0.5)/MW*W, y:(y+0.5)/MH*H});
+      }
+    }
+  }
+  prevFrame=frame;
+}
+
+// ---- AR face filters (ears / crown / nose on detected faces) ----
+const FILTERS=[
+  {name:'🐰 兔仔耳', top:'🐰', topScale:1.15, topY:-0.55},
+  {name:'👑 公主皇冠', top:'👑', topScale:0.95, topY:-0.62},
+  {name:'🐱 貓貓', top:'🐱', topScale:1.05, topY:-0.5, nose:'🐽'},
+  {name:'🦄 獨角獸', top:'🦄', topScale:1.1, topY:-0.6},
+  {name:'🎉 派對帽', top:'🥳', topScale:1.0, topY:-0.55},
+  {name:'🚫 冇造型', top:null}
+];
+let filterIdx=0;
+let faces=[]; // {cx,cy,w,h} in screen coords
+let faceDetector=null;
+if('FaceDetector' in window){
+  try{ faceDetector=new FaceDetector({fastMode:true,maxDetectedFaces:4}); }catch(e){ faceDetector=null; }
+}
+let detecting=false;
+async function detectFaces(){
+  if(!faceDetector || !useCamera || video.readyState<2 || detecting) return;
+  detecting=true;
+  try{
+    const found=await faceDetector.detect(video);
+    const vw=video.videoWidth, vh=video.videoHeight;
+    const scale=Math.max(W/vw,H/vh);
+    const ox=(W-vw*scale)/2, oy=(H-vh*scale)/2;
+    faces=found.map(f=>{
+      const b=f.boundingBox;
+      // mirror x to match displayed (flipped) video
+      const cx=W-(ox+(b.x+b.width/2)*scale);
+      return {cx, cy:oy+(b.y+b.height/2)*scale, w:b.width*scale, h:b.height*scale};
+    });
+  }catch(e){ /* keep last faces */ }
+  detecting=false;
+}
+setInterval(detectFaces,180);
+
+function drawFilters(){
+  const f=FILTERS[filterIdx];
+  if(!f.top || !useCamera) return;
+  for(const face of faces){
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.font=(face.w*f.topScale)+'px serif';
+    ctx.fillText(f.top, face.cx, face.cy+face.h*f.topY);
+    if(f.nose){
+      ctx.font=(face.w*0.42)+'px serif';
+      ctx.fillText(f.nose, face.cx, face.cy+face.h*0.08);
+    }
+    // rosy cheeks
+    ctx.globalAlpha=0.45; ctx.fillStyle='#ff8fab';
+    for(const s of [-1,1]){
+      ctx.beginPath();
+      ctx.ellipse(face.cx+s*face.w*0.34, face.cy+face.h*0.16, face.w*0.13, face.w*0.08, 0, 0, Math.PI*2);
+      ctx.fill();
+    }
+    ctx.globalAlpha=1;
+  }
+}
+document.getElementById('filterbtn').addEventListener('click',()=>{
+  filterIdx=(filterIdx+1)%FILTERS.length;
+  document.getElementById('filterbtn').textContent=FILTERS[filterIdx].name;
+  ensureAudio(); popSound();
+});
+
+// ---- pointer fallback ----
+let pointer=null;
+canvas.addEventListener('pointermove',e=>{ pointer={x:e.clientX,y:e.clientY}; });
+canvas.addEventListener('pointerdown',e=>{ pointer={x:e.clientX,y:e.clientY}; ensureAudio(); });
+
+// ---- main loop ----
+let lastSpawn=0;
+function loop(ts){
+  requestAnimationFrame(loop);
+  if(!playing) return;
+  ctx.clearRect(0,0,W,H);
+  if(!useCamera){
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#2b4a7f'); g.addColorStop(1,'#7fb2e5');
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  }
+  if(ts-lastSpawn>1100 && bubbles.filter(b=>b.alive).length<7){ spawnBubble(); lastSpawn=ts; }
+
+  detectMotion();
+  drawFilters();
+
+  for(const b of bubbles){
+    if(!b.alive) continue;
+    b.wobble+=0.03;
+    b.x+=b.vx+Math.sin(b.wobble)*0.8;
+    b.y+=b.vy;
+    if(b.y<-b.r-10){ b.alive=false; continue; }
+    // pop check: motion points inside bubble (need a few, to avoid noise)
+    let hits=0;
+    for(const p of motionPoints){
+      const dx=p.x-b.x, dy=p.y-b.y;
+      if(dx*dx+dy*dy<b.r*b.r){ hits++; if(hits>=3) break; }
+    }
+    if(hits>=3){ popBubble(b); continue; }
+    if(pointer){
+      const dx=pointer.x-b.x, dy=pointer.y-b.y;
+      if(dx*dx+dy*dy<b.r*b.r){ popBubble(b); continue; }
+    }
+    // draw bubble
+    const grad=ctx.createRadialGradient(b.x-b.r*0.35,b.y-b.r*0.35,b.r*0.1,b.x,b.y,b.r);
+    grad.addColorStop(0,'rgba(255,255,255,0.85)');
+    grad.addColorStop(0.35,b.color+'55');
+    grad.addColorStop(1,b.color+'aa');
+    ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+    ctx.fillStyle=grad; ctx.fill();
+    ctx.lineWidth=3; ctx.strokeStyle='rgba(255,255,255,0.8)'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(b.x-b.r*0.38,b.y-b.r*0.42,b.r*0.18,0,Math.PI*2);
+    ctx.fillStyle='rgba(255,255,255,0.9)'; ctx.fill();
+  }
+  // particles
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i];
+    p.x+=p.vx; p.y+=p.vy; p.vy+=0.12; p.life-=0.025;
+    if(p.life<=0){ particles.splice(i,1); continue; }
+    ctx.globalAlpha=p.life;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+    ctx.fillStyle=p.color; ctx.fill();
+  }
+  ctx.globalAlpha=1;
+  // floating stars
+  for(let i=stars.length-1;i>=0;i--){
+    const s=stars[i];
+    s.y+=s.vy; s.life-=0.018;
+    if(s.life<=0){ stars.splice(i,1); continue; }
+    ctx.globalAlpha=s.life;
+    ctx.font=s.size+'px serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText('⭐',s.x,s.y);
+  }
+  ctx.globalAlpha=1;
+}
+requestAnimationFrame(loop);
+
+// ---- start ----
+function begin(withCam){
+  ensureAudio();
+  useCamera=withCam;
+  overlay.style.display='none';
+  hud.style.display='flex';
+  playing=true;
+  for(let i=0;i<4;i++) setTimeout(spawnBubble,i*500);
+}
+document.getElementById('startCam').addEventListener('click',async()=>{
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false});
+    video.srcObject=stream;
+    begin(true);
+  }catch(e){
+    alert('開唔到鏡頭（可能未俾權限），轉用手指／滑鼠模式啦。');
+    begin(false);
+  }
+});
+document.getElementById('startTouch').addEventListener('click',()=>begin(false));
+document.getElementById('fsbtn').addEventListener('click',()=>{
+  if(document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(()=>{});
+});
+</script>
+</body>
+</html>

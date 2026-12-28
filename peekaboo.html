@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Sofie 躲貓貓大頭</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;overflow:hidden;background:#2b4a7f;font-family:"PingFang TC","Microsoft JhengHei",sans-serif}
+  #stage{position:relative;width:100%;height:100%}
+  video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  canvas{position:absolute;inset:0;width:100%;height:100%}
+  #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(160deg,#ff8fab,#ffd93d);color:#5a3200;text-align:center;padding:24px;z-index:10}
+  #overlay h1{font-size:clamp(36px,7vw,72px);margin-bottom:12px}
+  #overlay p{font-size:clamp(16px,2.6vw,24px);line-height:1.6;margin-bottom:28px}
+  .bigbtn{font-size:clamp(22px,3.5vw,34px);padding:18px 52px;border:none;border-radius:999px;cursor:pointer;background:#fff;color:#c9184a;font-weight:800;box-shadow:0 6px 0 rgba(0,0,0,.18);font-family:inherit}
+  .smallbtn{margin-top:16px;font-size:16px;padding:10px 26px;border:2px solid rgba(90,50,0,.5);border-radius:999px;background:transparent;color:#5a3200;cursor:pointer;font-family:inherit}
+  #hud{position:absolute;top:18px;right:24px;z-index:5;display:none;gap:10px}
+  #hud button{font-size:18px;padding:10px 22px;border:none;border-radius:999px;cursor:pointer;background:rgba(255,255,255,.9);color:#2b4a7f;font-weight:700;font-family:inherit}
+  #caption{position:absolute;bottom:36px;left:0;right:0;text-align:center;z-index:5;pointer-events:none;font-size:clamp(34px,7vw,80px);font-weight:900;color:#fff;text-shadow:0 4px 18px rgba(0,0,0,.55)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="cam" autoplay playsinline muted></video>
+  <canvas id="game"></canvas>
+  <div id="caption"></div>
+  <div id="hud">
+    <button id="animalbtn">🐰 換動物</button>
+    <button id="fsbtn">⛶ 全螢幕</button>
+  </div>
+  <div id="overlay">
+    <h1>🙈 Sofie 躲貓貓大頭</h1>
+    <p>大動物會遮住成個畫面，爸爸抱住 Sofie 躲埋，<br>數三聲一齊探頭出嚟——撳一下畫面（或者揮手），<br>動物就會彈開，大叫「哇！」<br><small>鏡頭畫面只喺你部機入面處理，唔會上載。</small></p>
+    <button class="bigbtn" id="startCam">📷 開鏡頭玩</button>
+    <button class="smallbtn" id="startNoCam">冇鏡頭都玩</button>
+  </div>
+</div>
+<script>
+const video=document.getElementById('cam'),canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay'),hud=document.getElementById('hud'),caption=document.getElementById('caption');
+let W=0,H=0;function resize(){W=canvas.width=innerWidth;H=canvas.height=innerHeight}
+addEventListener('resize',resize);resize();
+
+const ANIMALS=[
+  {emoji:'🐰',name:'兔仔',color:'#ff8fab'},
+  {emoji:'🐼',name:'熊貓',color:'#a7c957'},
+  {emoji:'🦁',name:'獅子',color:'#ffb703'},
+  {emoji:'🐷',name:'豬仔',color:'#ffc8dd'},
+  {emoji:'🦉',name:'貓頭鷹',color:'#90e0ef'},
+  {emoji:'🐸',name:'青蛙',color:'#95d5b2'}
+];
+let animalIdx=0,playing=false,useCamera=false;
+let state='hidden'; // hidden -> revealing -> shown -> hiding
+let stateStart=0,scale=1,bounce=0;
+const particles=[];
+
+let audioCtx=null;
+function ensureAudio(){if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)();if(audioCtx.state==='suspended')audioCtx.resume()}
+function wahSound(){
+  if(!audioCtx)return;const t=audioCtx.currentTime;
+  [523.25,659.25,783.99,1046.5].forEach((f,i)=>{
+    const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+    o.type='triangle';o.frequency.value=f;
+    g.gain.setValueAtTime(0.22,t+i*0.09);
+    g.gain.exponentialRampToValueAtTime(0.001,t+i*0.09+0.5);
+    o.connect(g).connect(audioCtx.destination);o.start(t+i*0.09);o.stop(t+i*0.09+0.55);
+  });
+}
+function hideSound(){
+  if(!audioCtx)return;const t=audioCtx.currentTime;
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type='sine';o.frequency.setValueAtTime(660,t);
+  o.frequency.exponentialRampToValueAtTime(330,t+0.35);
+  g.gain.setValueAtTime(0.18,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.4);
+  o.connect(g).connect(audioCtx.destination);o.start(t);o.stop(t+0.45);
+}
+
+// motion trigger (big wave = reveal)
+const MW=64,MH=36,mc=document.createElement('canvas');mc.width=MW;mc.height=MH;
+const mctx=mc.getContext('2d',{willReadFrequently:true});
+let prev=null,lastTrigger=0;
+function motionAmount(){
+  if(!useCamera||video.readyState<2)return 0;
+  mctx.drawImage(video,0,0,MW,MH);
+  const f=mctx.getImageData(0,0,MW,MH).data;let amt=0;
+  if(prev){for(let i=0;i<f.length;i+=4){if(Math.abs(f[i]-prev[i])+Math.abs(f[i+1]-prev[i+1])+Math.abs(f[i+2]-prev[i+2])>110)amt++}}
+  prev=f;return amt;
+}
+
+function reveal(){
+  if(state!=='hidden')return;
+  state='revealing';stateStart=performance.now();wahSound();
+  caption.textContent='哇！Sofie 喺度呀！🎉';
+  for(let i=0;i<60;i++){
+    particles.push({x:W/2,y:H/2,vx:(Math.random()-0.5)*16,vy:-Math.random()*13-3,
+      r:5+Math.random()*9,color:ANIMALS[animalIdx].color,life:1,
+      shape:Math.random()<0.4?'⭐':'●'});
+  }
+}
+function hide(){
+  if(state!=='shown')return;
+  state='hiding';stateStart=performance.now();hideSound();
+  caption.textContent='Sofie 去咗邊呀…？🙈';
+}
+function toggle(){ensureAudio();if(state==='hidden')reveal();else if(state==='shown')hide()}
+
+canvas.addEventListener('pointerdown',toggle);
+addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();toggle()}});
+
+function loop(ts){
+  requestAnimationFrame(loop);
+  if(!playing)return;
+  ctx.clearRect(0,0,W,H);
+  if(!useCamera){
+    const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#2b4a7f');g.addColorStop(1,'#7fb2e5');
+    ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  }
+  // wave to reveal (with cooldown so hiding doesn't instantly re-trigger)
+  if(state==='hidden'&&ts-lastTrigger>1500&&motionAmount()>260){lastTrigger=ts;reveal()}
+  else if(state==='hidden'){motionAmount()}
+
+  const elapsed=ts-stateStart;
+  if(state==='hidden'){scale=1;bounce=Math.sin(ts/420)*0.035}
+  else if(state==='revealing'){
+    const p=Math.min(elapsed/480,1);
+    scale=1-p;bounce=0;
+    if(p>=1){state='shown';stateStart=ts}
+  }else if(state==='shown'){
+    scale=0;
+    if(elapsed>4200){caption.textContent='再嚟一次？撳一下畫面啦 👆'}
+  }else if(state==='hiding'){
+    const p=Math.min(elapsed/600,1);
+    scale=p;bounce=0;
+    if(p>=1){state='hidden';stateStart=ts;lastTrigger=ts;
+      animalIdx=(animalIdx+1)%ANIMALS.length;
+      document.getElementById('animalbtn').textContent=ANIMALS[animalIdx].emoji+' 換動物';
+    }
+  }
+
+  if(scale>0.01){
+    const a=ANIMALS[animalIdx];
+    const R=Math.min(W,H)*0.62*scale*(1+bounce);
+    // curtain circle
+    ctx.beginPath();ctx.arc(W/2,H/2,R,0,Math.PI*2);
+    ctx.fillStyle=a.color;ctx.fill();
+    ctx.lineWidth=10;ctx.strokeStyle='rgba(255,255,255,0.85)';ctx.stroke();
+    ctx.font=(R*1.25)+'px serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(a.emoji,W/2,H/2+R*0.04);
+    if(state==='hidden'){
+      ctx.font='700 '+Math.max(24,Math.min(W,H)*0.045)+'px sans-serif';
+      ctx.fillStyle='#fff';
+      ctx.fillText('邊個躲埋咗呀…？',W/2,H/2+R+56);
+    }
+  }
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i];p.x+=p.vx;p.y+=p.vy;p.vy+=0.35;p.life-=0.014;
+    if(p.life<=0){particles.splice(i,1);continue}
+    ctx.globalAlpha=p.life;ctx.fillStyle=p.color;
+    if(p.shape==='⭐'){ctx.font=(p.r*2.4)+'px serif';ctx.textAlign='center';ctx.fillText('⭐',p.x,p.y)}
+    else{ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill()}
+  }
+  ctx.globalAlpha=1;
+}
+requestAnimationFrame(loop);
+
+function begin(withCam){
+  ensureAudio();useCamera=withCam;
+  overlay.style.display='none';hud.style.display='flex';playing=true;
+  caption.textContent='Sofie 去咗邊呀…？🙈';
+}
+document.getElementById('startCam').addEventListener('click',async()=>{
+  try{
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false});
+    begin(true);
+  }catch(e){alert('開唔到鏡頭，轉冇鏡頭模式啦。');begin(false)}
+});
+document.getElementById('startNoCam').addEventListener('click',()=>begin(false));
+document.getElementById('animalbtn').addEventListener('click',e=>{
+  e.stopPropagation();
+  animalIdx=(animalIdx+1)%ANIMALS.length;
+  e.target.textContent=ANIMALS[animalIdx].emoji+' 換動物';
+});
+document.getElementById('fsbtn').addEventListener('click',e=>{
+  e.stopPropagation();
+  if(document.fullscreenElement)document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(()=>{});
+});
+</script>
+</body>
+</html>
