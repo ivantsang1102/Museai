@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>邊個喺度呀？</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}html,body{width:100%;height:100%;overflow:hidden;background:#2b4a7f;font-family:"PingFang TC","Microsoft JhengHei",sans-serif}
+#stage{position:relative;width:100%;height:100%}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(160deg,#ffc8dd,#a2d2ff);color:#5a3200;text-align:center;padding:24px;z-index:10}
+#overlay h1{font-size:clamp(36px,7vw,72px);margin-bottom:12px}
+#overlay p{font-size:clamp(16px,2.6vw,24px);line-height:1.6;margin-bottom:28px}
+.bigbtn{font-size:clamp(22px,3.5vw,34px);padding:18px 52px;border:none;border-radius:999px;cursor:pointer;background:#fff;color:#c9184a;font-weight:800;box-shadow:0 6px 0 rgba(0,0,0,.18);font-family:inherit}
+#hud{position:absolute;top:18px;right:24px;z-index:5;display:none;gap:10px}
+#hud button{font-size:18px;padding:10px 22px;border:none;border-radius:999px;cursor:pointer;background:rgba(255,255,255,.9);color:#2b4a7f;font-weight:700;font-family:inherit}
+#caption{position:absolute;bottom:36px;left:0;right:0;text-align:center;z-index:5;pointer-events:none;font-size:clamp(34px,7vw,80px);font-weight:900;color:#fff;text-shadow:0 4px 18px rgba(0,0,0,.55)}
+</style></head><body>
+<div id="stage">
+<video id="cam" autoplay playsinline muted></video>
+<canvas id="game"></canvas><div id="caption"></div>
+<div id="hud"><button id="fsbtn">⛶ 全螢幕</button></div>
+<div id="overlay">
+<h1>👋 邊個喺度呀？</h1>
+<p>鏡頭認到邊個，電視就大叫邊個個名，<br>仲會戴上動物耳仔！揮手可以換造型。<br>全程唔使撳螢幕。<br><small>鏡頭畫面只喺你部機處理，唔會上載。</small></p>
+<button class="bigbtn" id="startCam">📷 開鏡頭玩</button>
+</div></div>
+<script>
+const video=document.getElementById('cam'),canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay'),hud=document.getElementById('hud'),caption=document.getElementById('caption');
+let W=0,H=0;function resize(){W=canvas.width=innerWidth;H=canvas.height=innerHeight}
+addEventListener('resize',resize);resize();
+const FILTERS=['🐰','👑','🐱','🦄','🥳','🐼'];let filterIdx=0;
+let playing=false,faces=[],lastCount=-1,lastWave=0;
+
+// wave detection
+const MW=64,MH=36,mc=document.createElement('canvas');mc.width=MW;mc.height=MH;
+const mctx=mc.getContext('2d',{willReadFrequently:true});let prev=null;
+function motionAmt(){
+  if(video.readyState<2)return 0;
+  mctx.drawImage(video,0,0,MW,MH);
+  const f=mctx.getImageData(0,0,MW,MH).data;let amt=0;
+  if(prev)for(let i=0;i<f.length;i+=4)if(Math.abs(f[i]-prev[i])+Math.abs(f[i+1]-prev[i+1])+Math.abs(f[i+2]-prev[i+2])>110)amt++;
+  prev=f;return amt;
+}
+let detector=null;
+if('FaceDetector' in window){try{detector=new FaceDetector({fastMode:true,maxDetectedFaces:4})}catch(e){}}
+async function detect(){
+  if(!playing)return;
+  if(detector&&video.readyState>=2){
+    try{faces=(await detector.detect(video)).map(f=>f.boundingBox)}catch(e){faces=[]}
+  }
+  setTimeout(detect,200);
+}
+function toScreen(b){
+  const vw=video.videoWidth,vh=video.videoHeight;if(!vw)return null;
+  const s=Math.max(W/vw,H/vh),ox=(W-vw*s)/2,oy=(H-vh*s)/2;
+  return{x:W-(b.x+b.width)*s-ox,y:b.y*s+oy,w:b.width*s,h:b.height*s};
+}
+let audioCtx=null;
+function ensureAudio(){if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)();if(audioCtx.state==='suspended')audioCtx.resume()}
+function ding(){if(!audioCtx)return;const t=audioCtx.currentTime;
+  [784,1046.5].forEach((f,i)=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(0.2,t+i*0.12);
+  g.gain.exponentialRampToValueAtTime(0.001,t+i*0.12+0.45);
+  o.connect(g).connect(audioCtx.destination);o.start(t+i*0.12);o.stop(t+i*0.12+0.5)})}
+
+function loop(ts){
+  requestAnimationFrame(loop);if(!playing)return;
+  ctx.clearRect(0,0,W,H);
+  if(ts-lastWave>2000&&motionAmt()>420){lastWave=ts;filterIdx=(filterIdx+1)%FILTERS.length;ding()}
+  const boxes=faces.map(toScreen).filter(Boolean).sort((a,b)=>b.w-a.w);
+  if(boxes.length!==lastCount){
+    lastCount=boxes.length;
+    if(boxes.length===0)caption.textContent='邊個喺度呀…？👀';
+    else if(boxes.length===1)caption.textContent='Sofie 喺度呀！🎉';
+    else caption.textContent='爸爸同 Sofie 都喺度！🎉';
+    if(boxes.length>0)ding();
+  }
+  boxes.forEach((b,i)=>{
+    const name=boxes.length===1?'Sofie！':(i===0?'爸爸！':'Sofie！');
+    ctx.font=(b.w*0.95)+'px serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(FILTERS[filterIdx],b.x+b.w/2,b.y-b.h*0.28);
+    // rosy cheeks
+    ctx.fillStyle='rgba(255,120,150,0.55)';
+    [0.18,0.82].forEach(p=>{ctx.beginPath();ctx.arc(b.x+b.w*p,b.y+b.h*0.68,b.w*0.11,0,Math.PI*2);ctx.fill()});
+    // name tag
+    const fs=Math.max(30,b.w*0.34);ctx.font='900 '+fs+'px sans-serif';
+    const tw=ctx.measureText(name).width;
+    ctx.fillStyle='rgba(255,255,255,0.92)';
+    const tx=b.x+b.w/2-tw/2-18,ty=b.y+b.h+14;
+    ctx.beginPath();ctx.roundRect(tx,ty,tw+36,fs*1.5,fs*0.75);ctx.fill();
+    ctx.fillStyle='#c9184a';ctx.textBaseline='middle';
+    ctx.fillText(name,b.x+b.w/2,ty+fs*0.78);
+  });
+  if(!detector){
+    ctx.font='700 26px sans-serif';ctx.textAlign='center';ctx.fillStyle='#fff';
+    ctx.fillText('呢個瀏覽器認唔到人臉，試吓用 Chrome 開',W/2,64);
+  }
+}
+requestAnimationFrame(loop);
+document.getElementById('startCam').addEventListener('click',async()=>{
+  ensureAudio();
+  try{video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false});
+    overlay.style.display='none';hud.style.display='flex';playing=true;detect()}
+  catch(e){alert('開唔到鏡頭，請允許鏡頭權限再試。')}});
+document.getElementById('fsbtn').addEventListener('click',()=>{if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{})});
+</script></body></html>

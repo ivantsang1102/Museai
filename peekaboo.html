@@ -31,7 +31,7 @@
   </div>
   <div id="overlay">
     <h1>🙈 Sofie 躲貓貓大頭</h1>
-    <p>大動物會遮住成個畫面，爸爸抱住 Sofie 躲埋，<br>數三聲一齊探頭出嚟——撳一下畫面（或者揮手），<br>動物就會彈開，大叫「哇！」<br><small>鏡頭畫面只喺你部機入面處理，唔會上載。</small></p>
+    <p>大動物會遮住成個畫面，爸爸抱住 Sofie 躲埋，<br>數三聲一齊探頭出嚟——揮一下手，<br>動物就會彈開，大叫「哇！」<br><small>鏡頭畫面只喺你部機入面處理，唔會上載。</small></p>
     <button class="bigbtn" id="startCam">📷 開鏡頭玩</button>
     <button class="smallbtn" id="startNoCam">冇鏡頭都玩</button>
   </div>
@@ -105,8 +105,7 @@ function hide(){
 }
 function toggle(){ensureAudio();if(state==='hidden')reveal();else if(state==='shown')hide()}
 
-canvas.addEventListener('pointerdown',toggle);
-addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();toggle()}});
+// wave-only control: no tap / keyboard
 
 function loop(ts){
   requestAnimationFrame(loop);
@@ -117,8 +116,12 @@ function loop(ts){
     ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
   }
   // wave to reveal (with cooldown so hiding doesn't instantly re-trigger)
-  if(state==='hidden'&&ts-lastTrigger>1500&&motionAmount()>260){lastTrigger=ts;reveal()}
-  else if(state==='hidden'){motionAmount()}
+  const amt=motionAmount();
+  if(ts-lastTrigger>1800&&amt>260){
+    lastTrigger=ts;
+    if(state==='hidden')reveal();
+    else if(state==='shown')hide();
+  }
 
   const elapsed=ts-stateStart;
   if(state==='hidden'){scale=1;bounce=Math.sin(ts/420)*0.035}
@@ -128,7 +131,7 @@ function loop(ts){
     if(p>=1){state='shown';stateStart=ts}
   }else if(state==='shown'){
     scale=0;
-    if(elapsed>4200){caption.textContent='再嚟一次？撳一下畫面啦 👆'}
+    if(elapsed>4200){caption.textContent='再嚟一次？揮手遮返啦 👋'}
   }else if(state==='hiding'){
     const p=Math.min(elapsed/600,1);
     scale=p;bounce=0;

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Sofie 跳舞小動物</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}html,body{width:100%;height:100%;overflow:hidden;background:#2b4a7f;font-family:"PingFang TC","Microsoft JhengHei",sans-serif}
+#stage{position:relative;width:100%;height:100%}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(160deg,#90e0ef,#ffd93d);color:#173a5e;text-align:center;padding:24px;z-index:10}
+#overlay h1{font-size:clamp(36px,7vw,72px);margin-bottom:12px}
+#overlay p{font-size:clamp(16px,2.6vw,24px);line-height:1.6;margin-bottom:28px}
+.bigbtn{font-size:clamp(22px,3.5vw,34px);padding:18px 52px;border:none;border-radius:999px;cursor:pointer;background:#fff;color:#0077b6;font-weight:800;box-shadow:0 6px 0 rgba(0,0,0,.18);font-family:inherit}
+.smallbtn{margin-top:16px;font-size:16px;padding:10px 26px;border:2px solid rgba(23,58,94,.5);border-radius:999px;background:transparent;color:#173a5e;cursor:pointer;font-family:inherit}
+#hud{position:absolute;top:18px;right:24px;z-index:5;display:none;gap:10px}
+#hud button{font-size:18px;padding:10px 22px;border:none;border-radius:999px;cursor:pointer;background:rgba(255,255,255,.9);color:#2b4a7f;font-weight:700;font-family:inherit}
+#caption{position:absolute;bottom:36px;left:0;right:0;text-align:center;z-index:5;pointer-events:none;font-size:clamp(34px,7vw,80px);font-weight:900;color:#fff;text-shadow:0 4px 18px rgba(0,0,0,.55)}
+</style></head><body>
+<div id="stage">
+<video id="cam" autoplay playsinline muted></video>
+<canvas id="game"></canvas><div id="caption"></div>
+<div id="hud"><button id="animalbtn">🐰 換動物</button><button id="fsbtn">⛶ 全螢幕</button></div>
+<div id="overlay">
+<h1>🐰 Sofie 跳舞小動物</h1>
+<p>音樂響起，抱住 Sofie 一齊搖、揮手、拍手，<br>小動物會跟住你哋郁！音樂一停——定格唔好郁！<br>全程揮手控制，唔使撳螢幕。<br><small>鏡頭畫面只喺你部機處理，唔會上載。</small></p>
+<button class="bigbtn" id="startCam">📷 開鏡頭玩</button>
+<button class="smallbtn" id="startNoCam">冇鏡頭都玩</button>
+</div></div>
+<script>
+const video=document.getElementById('cam'),canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay'),hud=document.getElementById('hud'),caption=document.getElementById('caption');
+let W=0,H=0;function resize(){W=canvas.width=innerWidth;H=canvas.height=innerHeight}
+addEventListener('resize',resize);resize();
+const ANIMALS=['🐰','🐼','🦁','🐷','🦉','🐸'];let animalIdx=0;
+let playing=false,useCamera=false,frozen=false,phaseStart=0,noteTimer=null;
+let ax=0.5,ay=0.55,tilt=0,energy=0;const notes=[];
+
+// motion centroid + energy
+const MW=64,MH=36,mc=document.createElement('canvas');mc.width=MW;mc.height=MH;
+const mctx=mc.getContext('2d',{willReadFrequently:true});let prev=null;
+function motion(){
+  if(!useCamera||video.readyState<2)return{x:0.5,y:0.5,amt:0};
+  mctx.drawImage(video,0,0,MW,MH);
+  const f=mctx.getImageData(0,0,MW,MH).data;let amt=0,sx=0,sy=0;
+  if(prev)for(let y=0;y<MH;y++)for(let x=0;x<MW;x++){const i=(y*MW+x)*4;
+    if(Math.abs(f[i]-prev[i])+Math.abs(f[i+1]-prev[i+1])+Math.abs(f[i+2]-prev[i+2])>110){amt++;sx+=x;sy+=y}}
+  prev=f;
+  return amt?{x:1-(sx/amt)/MW,y:(sy/amt)/MH,amt}:{x:ax,y:ay,amt:0};
+}
+
+// simple nursery loop (Twinkle-twinkle-ish pentatonic)
+let audioCtx=null,step=0;
+const MELODY=[523.25,523.25,783.99,783.99,880,880,783.99,698.46,698.46,659.25,659.25,587.33,587.33,523.25];
+function ensureAudio(){if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)();if(audioCtx.state==='suspended')audioCtx.resume()}
+function playNote(){
+  if(!audioCtx||frozen)return;const t=audioCtx.currentTime;
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type='triangle';o.frequency.value=MELODY[step%MELODY.length];step++;
+  g.gain.setValueAtTime(0.2,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.42);
+  o.connect(g).connect(audioCtx.destination);o.start(t);o.stop(t+0.45);
+}
+function freezeSound(){if(!audioCtx)return;const t=audioCtx.currentTime;
+  [1046.5,783.99].forEach((f,i)=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0.2,t+i*0.15);
+  g.gain.exponentialRampToValueAtTime(0.001,t+i*0.15+0.4);
+  o.connect(g).connect(audioCtx.destination);o.start(t+i*0.15);o.stop(t+i*0.15+0.45)})}
+
+function loop(ts){
+  requestAnimationFrame(loop);if(!playing)return;
+  ctx.clearRect(0,0,W,H);
+  if(!useCamera){const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#2b4a7f');g.addColorStop(1,'#7fb2e5');ctx.fillStyle=g;ctx.fillRect(0,0,W,H)}
+  // freeze cycle: dance 9s, freeze 3.5s
+  const cycle=(ts-phaseStart)%12500,nowFrozen=cycle>9000;
+  if(nowFrozen&&!frozen){frozen=true;freezeSound();caption.textContent='定格！唔好郁呀 🧊'}
+  if(!nowFrozen&&frozen){frozen=false;caption.textContent='跳舞啦！🎵'}
+  const m=motion();
+  if(!frozen){
+    energy=Math.min(1,energy*0.92+m.amt/900);
+    ax+=(m.x-ax)*0.08;ay+=(Math.max(0.3,Math.min(0.75,m.y))-ay)*0.08;
+    tilt=Math.sin(ts/280)*(0.08+energy*0.25);
+    if(m.amt>200&&Math.random()<0.25)notes.push({x:ax*W+(Math.random()-0.5)*220,y:ay*H-120,vy:-2-Math.random()*2,life:1,ch:Math.random()<0.5?'🎵':'🎶'});
+  }else{
+    energy*=0.9;
+    if(m.amt>420)caption.textContent='郁咗啦！哈哈 😆';
+  }
+  const bounce=frozen?0:Math.abs(Math.sin(ts/280))*(14+energy*46);
+  const size=Math.min(W,H)*(0.42+energy*0.1);
+  ctx.save();ctx.translate(ax*W,ay*H-bounce);ctx.rotate(tilt);
+  ctx.font=size+'px serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(ANIMALS[animalIdx],0,0);ctx.restore();
+  for(let i=notes.length-1;i>=0;i--){const n=notes[i];n.y+=n.vy;n.life-=0.012;
+    if(n.life<=0){notes.splice(i,1);continue}
+    ctx.globalAlpha=n.life;ctx.font='54px serif';ctx.textAlign='center';ctx.fillText(n.ch,n.x,n.y)}
+  ctx.globalAlpha=1;
+}
+requestAnimationFrame(loop);
+function begin(withCam){ensureAudio();useCamera=withCam;overlay.style.display='none';hud.style.display='flex';
+  playing=true;phaseStart=performance.now();caption.textContent='跳舞啦！🎵';
+  noteTimer=setInterval(playNote,430)}
+document.getElementById('startCam').addEventListener('click',async()=>{
+  try{video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false});begin(true)}
+  catch(e){alert('開唔到鏡頭，轉冇鏡頭模式啦。');begin(false)}});
+document.getElementById('startNoCam').addEventListener('click',()=>begin(false));
+document.getElementById('animalbtn').addEventListener('click',e=>{animalIdx=(animalIdx+1)%ANIMALS.length;e.target.textContent=ANIMALS[animalIdx]+' 換動物'});
+document.getElementById('fsbtn').addEventListener('click',()=>{if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{})});
+</script></body></html>
